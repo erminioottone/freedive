@@ -1,6 +1,12 @@
+import { createVoice } from './countdown.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export default function useDevice() {
+    const [voiceStatus, setVoiceStatus] = useState('unknown');
+    const voice = useRef(null);
+    if (!voice.current) voice.current = createVoice(window.speechSynthesis, window.SpeechSynthesisUtterance, setVoiceStatus);
+    const cancelVoice = useCallback(() => voice.current.cancel(), []);
+    const speakCountdown = useCallback((seconds) => voice.current.speak(seconds), []);
     const audio = useRef(null);
     const lock = useRef(null);
     const lockRequest = useRef(0);
@@ -62,10 +68,11 @@ export default function useDevice() {
     }, []);
 
     useEffect(() => () => {
+        voice.current.cancel();
         lockRequest.current += 1;
         if (lock.current && !lock.current.released) void lock.current.release().catch(() => {});
         if (audio.current && audio.current.state !== 'closed') void audio.current.close().catch(() => {});
     }, []);
 
-    return { audioStatus, wakeStatus, ensureContext, playSound, requestWakeLock, releaseWakeLock };
+    return { voiceStatus, speakCountdown, cancelVoice, audioStatus, wakeStatus, ensureContext, playSound, requestWakeLock, releaseWakeLock };
 }

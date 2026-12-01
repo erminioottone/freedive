@@ -2,6 +2,15 @@
 
 Installable, offline-capable dry apnea timer with adjustable CO₂, O₂ and FIPH-inspired pyramid presets.
 
+## Custom series and voice countdown
+
+- Choose **Custom series** for independently timed or free-duration holds and recovery.
+- Free phases show elapsed time. **End hold** starts recovery; **Start next hold** ends free recovery. The last free recovery has **Finish recovery and session**.
+- Initial preparation remains a timed phase (0–600 seconds). All table types allow 1–50 repetitions; the default remains eight.
+- Voice countdown is enabled by default: “Ten seconds left”, then “5, 4, 3, 2, 1, 0” during timed preparation and recovery before a hold. There is no countdown during a free phase or the final recovery.
+- **Test voice** checks the browser's English speech voice. Voice availability, including offline use, depends on the device's installed speech engine. Beep cues remain available; unsupported speech falls back to beeps. Pause, Stop and leaving cancel pending speech.
+- Free holds have no automatic time ceiling; recorded durations are manual timer observations. Pausing or hiding the timer still interrupts the hold into paused recovery. Existing saved settings and eight-repetition timed sessions remain compatible.
+
 ## Training controls
 
 - Timings are repeated unchanged between sessions. There is no automatic weekly escalation.
