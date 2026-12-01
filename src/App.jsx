@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import {
-    buildTable, formatTime, historyRecord, MODES, newSession, PROTOCOL_VERSION,
+    buildTable, formatTime, historyRecord, isFreePhase, MODES, newSession, PROTOCOL_VERSION,
     restoreSession, settingsFor, stopSession, tableSignature, validateSettings,
 } from './training.js';
 import { discardSession, loadData, loadHistory, saveConfig, saveFinishedSession, saveSession } from './storage.js';
@@ -29,7 +29,7 @@ function History({ rows }) {
             </summary>
             {row.protocolVersion === PROTOCOL_VERSION && <div className="mt-3 space-y-2 text-xs text-gray-400">
                 <p>Difficulty: {effortLabels[row.effort] || 'Not recorded'}</p>
-                {row.results.map((result) => <p key={result.rep}>Rep {result.rep}: {formatTime(result.recordedSeconds)} recorded / {formatTime(result.plannedSeconds)} planned · {result.ending}</p>)}
+                {row.results.map((result) => <p key={result.rep}>Rep {result.rep}: {formatTime(result.recordedSeconds)} recorded / {(result.plannedSeconds === null ? 'free hold' : formatTime(result.plannedSeconds))} planned · {result.ending}</p>)}
                 {row.notes && <p className="whitespace-pre-wrap">{row.notes}</p>}
             </div>}
         </details>)}</div>
@@ -52,7 +52,7 @@ function Home({ savedConfig, savedSession, history, onMode, onResume }) {
             <div className="flex items-center justify-between gap-2"><h2 className={'text-2xl font-bold ' + metadata.text}>{metadata.label}</h2>
                 <span className={'text-2xl ' + metadata.text} aria-hidden="true">{metadata.icon}</span></div>
             <p id={'mode-description-' + mode} className="mt-2 text-sm leading-relaxed text-gray-400">{metadata.description}</p>
-            <p className="mt-3 text-xs text-gray-500">8 repetitions · repeatable settings · no weekly escalation</p>
+            <p className="mt-3 text-xs text-gray-500">Adjustable repetitions · repeatable settings · no weekly escalation</p>
         </button>)}
         {savedConfig && <p className="text-center text-xs text-gray-500">Your last timings are kept for the same training type.</p>}
         <TrainingNotice />
@@ -86,16 +86,37 @@ function Setup({ mode, savedConfig, history, onStart, onBack }) {
         {mode === 'fiph' && <p className="rounded-xl border border-amber-800 bg-amber-950/20 p-3 text-xs leading-relaxed text-amber-200">
             This is a custom dry adaptation of a pool training concept, not a validated individual protocol.
             It does not guarantee CO₂ accumulation or exclude hypoxia.</p>}
+        <label className="block space-y-2 text-sm"><span>Repetitions (1–50)</span>
+            <input aria-label="Repetitions" className={inputClass} type="number" min="1" max="50" step="1"
+                value={config.repetitions} onChange={(event) => update('repetitions', Number(event.target.value))} />
+        </label>
+        {mode === 'custom' && <div className="grid gap-3 sm:grid-cols-2">
+            {['holdTiming', 'recoveryTiming'].map((key) => <label key={key} className="block space-y-2 text-sm">
+                <span>{key === 'holdTiming' ? 'Hold timing' : 'Recovery timing'}</span>
+                <select aria-label={key === 'holdTiming' ? 'Hold timing' : 'Recovery timing'} className={inputClass}
+                    value={config[key]} onChange={(event) => update(key, event.target.value)}>
+                    <option value="timed">Timed countdown</option>
+                    <option value="free">Free duration — end manually</option>
+                </select>
+            </label>)}
+        </div>}
         <div className="grid gap-3 sm:grid-cols-2">
             {time('prepTime', 'Preparation', 'Normal, relaxed breathing.', true)}
-            {time('breathHold', metadata.holdLabel, mode === 'o2' ? 'The first hold in the table.' : 'Choose a comfortable, submaximal hold.')}
-            {time('recovery', metadata.recoveryLabel, mode === 'fiph' ? 'Other repetitions receive more recovery.' : 'Breathe normally during recovery.')}
-            {time('maxHold', 'Hold ceiling', 'Your chosen duration limit. It is not a physiological safety guarantee.')}
+            {!(mode === 'custom' && config.holdTiming === 'free') && time('breathHold', metadata.holdLabel, mode === 'o2' ? 'The first hold in the table.' : 'Choose a comfortable, submaximal hold.')}
+            {!(mode === 'custom' && config.recoveryTiming === 'free') && time('recovery', metadata.recoveryLabel, mode === 'fiph' ? 'Other repetitions receive more recovery.' : 'Breathe normally during recovery.')}
+            {!(mode === 'custom' && config.holdTiming === 'free') && time('maxHold', 'Hold ceiling', 'Your chosen duration limit. It is not a physiological safety guarantee.')}
             {mode === 'co2' && time('minimumRecovery', 'Minimum recovery', 'Recovery will not drop below this chosen value.')}
             {mode === 'co2' && time('recoveryStep', 'Recovery reduction per rep', 'Zero keeps recovery fixed.', true)}
             {mode === 'o2' && time('holdStep', 'Hold increase per rep', 'Holds stop increasing at your ceiling. Zero keeps holds fixed.', true)}
         </div>
+        <label className="flex items-center gap-3 text-sm">
+            <input type="checkbox" checked={config.voiceCountdown} onChange={(event) => update('voiceCountdown', event.target.checked)} />
+            Voice countdown before holds (10 seconds, then 5 to 0)
+        </label>
+        <p className="text-xs text-gray-400">Voice cues apply to timed preparation and recovery. Free recovery waits for your button press.</p>
         <div className="flex flex-wrap items-center gap-3">
+            <button className={buttonClass + ' bg-gray-800 text-gray-200'} onClick={() => device.speakCountdown(10)}>Test voice</button>
+            <span role="status" className="text-xs text-gray-400">{device.voiceStatus === 'ready' ? 'Voice test completed' : device.voiceStatus === 'unavailable' ? 'Voice unavailable on this device. Use audio cues and the visible timer.' : 'Test voice on this device; offline availability depends on installed voices.'}</span>
             <button className={buttonClass + ' bg-gray-800 text-gray-200'} onClick={() => device.playSound('end')}>Test audio cue</button>
             <span className="text-xs text-gray-400">{device.audioStatus === 'ready' ? 'Audio enabled on this browser' : device.audioStatus === 'unavailable' ? 'Audio unavailable — keep the timer visible' : 'Check your volume before starting'}</span>
         </div>
@@ -125,7 +146,10 @@ function TrainingControls({ controller }) {
     const { session } = controller;
     const running = session.status === 'running';
     return <div className="space-y-3">
-        {session.phase === 'BH' && running && <button className={buttonClass + ' w-full bg-orange-500 text-black hover:bg-orange-400'} onClick={controller.early}>End hold now</button>}
+        {session.phase === 'BH' && running && <button className={buttonClass + ' w-full bg-orange-500 text-black hover:bg-orange-400'} onClick={controller.early}>{isFreePhase(session) ? 'End hold' : 'End hold now'}</button>}
+        {session.phase === 'RB' && isFreePhase(session) && running && <button className={buttonClass + ' w-full bg-cyan-400 text-black'} onClick={controller.nextHold}>
+            {session.rep === session.table.length - 1 ? 'Finish recovery and session' : 'Start next hold'}
+        </button>}
         <div className="grid grid-cols-2 gap-3">
             <button className={buttonClass + ' bg-green-500 text-black hover:bg-green-400'} onClick={running ? () => controller.pause() : controller.start}>
                 {running ? 'Pause' : session.status === 'ready' ? 'Start' : 'Resume'}
@@ -160,7 +184,7 @@ function Training({ initialSession, onExit, onRepeat }) {
     const controller = useTrainingSession(initialSession, device, floating);
     const { session } = controller;
     const done = ['finished', 'stopped'].includes(session.status);
-    const canConfirmAll = session.results.length === session.table.length && session.results.every((result) => result.ending === 'timer');
+    const canConfirmAll = session.results.length === session.table.length && session.results.every((result) => ['timer', 'manual'].includes(result.ending));
     const leave = async () => { await controller.exit(); await onExit(); };
     return <div className="space-y-4">
         <header className="flex items-center justify-between gap-2">
@@ -186,6 +210,7 @@ function Training({ initialSession, onExit, onRepeat }) {
             </div>
             <p className="text-center text-xs text-gray-400">Pausing or leaving during a hold ends that hold and pauses recovery.</p>
             <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-gray-500">
+                <span role="status">{device.voiceStatus === 'unavailable' ? 'Voice unavailable' : session.config.voiceCountdown === false ? 'Voice off' : 'Voice countdown on'}</span>
                 <span>{device.audioStatus === 'ready' ? 'Audio enabled' : device.audioStatus === 'unavailable' ? 'Audio unavailable' : 'Audio starts with your gesture'}</span>
                 <span>{device.wakeStatus === 'active' ? 'Screen lock active' : 'Keep your screen awake and visible'}</span>
             </div>

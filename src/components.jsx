@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatTime, MODES, summarizeTable } from './training.js';
+import { formatTime, isFreePhase, MODES, summarizeTable } from './training.js';
 
 export const buttonClass = 'min-h-12 rounded-xl px-4 py-3 font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 export const inputClass = 'w-full min-h-12 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-white';
@@ -33,7 +33,7 @@ export function TablePreview({ table, mode, prepTime = 0, activeRep, results = [
                 ['Longest hold', summary.longestHold], ['Shortest recovery', summary.shortestRecovery], ['Total time', summary.duration],
             ].map(([label, value]) => <div key={label}>
                 <dt className="text-xs text-gray-400">{label}</dt>
-                <dd className="mt-1 font-mono text-lg text-white">{formatTime(value)}</dd>
+                <dd className="mt-1 font-mono text-lg text-white">{value === null ? 'Open' : formatTime(value)}</dd>
             </div>)}
         </dl>}
         <p className={'text-xs ' + MODES[mode].text}>{MODES[mode].pattern}</p>
@@ -48,15 +48,15 @@ export function TablePreview({ table, mode, prepTime = 0, activeRep, results = [
                     const result = results.find((item) => item.rep === index + 1);
                     return <tr key={index} className={'border-t border-gray-800 ' + (activeRep === index ? 'bg-gray-800' : '')}>
                         <th scope="row" className="p-3 font-normal text-gray-400">{index + 1}</th>
-                        <td className="p-3 font-mono text-cyan-300">{formatTime(row.bh)}</td>
-                        <td className="p-3 font-mono text-orange-300">{formatTime(row.rb)}</td>
+                        <td className="p-3 font-mono text-cyan-300">{row.bh === null ? 'Free' : formatTime(row.bh)}</td>
+                        <td className="p-3 font-mono text-orange-300">{row.rb === null ? 'Free' : formatTime(row.rb)}</td>
                         {results.length > 0 && <td className="p-3 text-xs text-gray-300">{result
                             ? formatTime(result.recordedSeconds) + ' · ' + (result.ending === 'timer' ? 'timed' : result.ending) : '—'}</td>}
                     </tr>;
                 })}</tbody>
             </table>
         </div>
-        {showSummary && <p className="text-xs text-gray-500">Total time includes preparation and the final recovery.</p>}
+        {showSummary && <p className="text-xs text-gray-500">{summary.duration === null ? 'Free phases count up until you end them. Total duration is open.' : 'Total time includes preparation and the final recovery.'}</p>}
     </section>;
 }
 
@@ -69,7 +69,7 @@ export function TrainingNotice() {
         <details className="mt-2">
             <summary className="cursor-pointer text-gray-300">About these presets</summary>
             <p className="mt-2">CO₂ and O₂ describe the intended training emphasis; both gases change during apnea.
-                FIPH is associated with William Trubridge's pool training. This dry eight-hold pyramid is an illustrative adaptation;
+                FIPH is associated with William Trubridge's pool training. This dry pyramid is an illustrative adaptation;
                 its shape and timings have not been validated as an optimal protocol. Timings never increase between sessions automatically.</p>
             <div className="mt-2 flex flex-wrap gap-3">
                 <a className="underline" href="https://dan.org/alert-diver/article/freediving-safety-awareness/" target="_blank" rel="noreferrer">DAN safety guidance</a>
@@ -84,7 +84,8 @@ export function TimerDisplay({ session, compact = false }) {
     const meta = {
         PREP: ['BREATHE NORMALLY', '#4ade80'], BH: ['BREATH HOLD', '#22d3ee'], RB: ['RECOVERY', '#fb923c'],
     }[session.phase];
-    const fraction = Math.max(0, Math.min(1, session.remainingMs / session.phaseDurationMs));
+    const free = isFreePhase(session);
+    const fraction = free ? 1 : Math.max(0, Math.min(1, session.remainingMs / session.phaseDurationMs));
     const circle = 2 * Math.PI * 90;
     return <div className={'relative mx-auto flex flex-col items-center justify-center rounded-full bg-gray-900 ' +
         (compact ? 'my-3 h-44 w-44' : 'my-5 h-64 w-64 sm:h-80 sm:w-80')}>
@@ -94,8 +95,8 @@ export function TimerDisplay({ session, compact = false }) {
                 strokeDasharray={circle} strokeDashoffset={circle * (1 - fraction)} strokeLinecap="round" />
         </svg>
         <div className="z-10 text-center">
-            <div className={'font-mono font-light ' + (compact ? 'text-4xl' : 'text-6xl sm:text-7xl')} aria-label="Time remaining">{formatTime(Math.ceil(session.remainingMs / 1000))}</div>
-            <p className={'mt-2 font-medium ' + (compact ? 'text-sm' : 'text-lg')} style={{ color: meta[1] }}>{meta[0]}</p>
+            <div className={'font-mono font-light ' + (compact ? 'text-4xl' : 'text-6xl sm:text-7xl')} aria-label={free ? 'Time elapsed' : 'Time remaining'}>{formatTime((free ? Math.floor : Math.ceil)(session.remainingMs / 1000))}</div>
+            <p className={'mt-2 font-medium ' + (compact ? 'text-sm' : 'text-lg')} style={{ color: meta[1] }}>{meta[0]}{free ? ' · FREE' : ''}</p>
             <p className="mt-1 text-sm text-gray-500">{session.phase === 'PREP' ? 'Relax and breathe' : 'Rep ' + (session.rep + 1) + ' / ' + session.table.length}</p>
         </div>
     </div>;

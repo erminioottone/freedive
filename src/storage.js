@@ -59,7 +59,7 @@ export const saveConfig = (config) => write(['config'], (tx) => {
     const store = tx.objectStore('config');
     const previous = store.get('current');
     previous.onsuccess = () => {
-        if (previous.result && ['co2', 'o2', 'fiph'].includes(previous.result.mode)) {
+        if (previous.result && ['co2', 'o2', 'fiph', 'custom'].includes(previous.result.mode)) {
             store.put({ ...previous.result, id: 'mode-' + previous.result.mode });
         }
         store.put({ ...config, id: 'current' });

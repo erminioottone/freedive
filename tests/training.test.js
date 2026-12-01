@@ -120,3 +120,67 @@ test('a complete timer sequence records timed holds without asserting physical c
     assert.ok(session.results.every((result) => result.ending === 'timer'));
     assert.equal(historyRecord(session).confirmation, '');
 });
+
+test('all modes support 1–50 reps and reject invalid counts', () => {
+    for (const mode of ['co2', 'o2', 'fiph', 'custom']) {
+        for (const repetitions of [1, 2, 3, 8, 17, 50]) {
+            const rows = buildTable(config({ mode, repetitions }));
+            assert.equal(rows.length, repetitions);
+            if (mode === 'fiph') {
+                assert.equal(Math.max(...rows.map((row) => row.bh)), 60);
+                assert.ok(rows.every((row) => row.bh + row.rb === 180));
+            }
+        }
+        for (const repetitions of [0, -1, 51, 2.5, '8', NaN]) {
+            assert.throws(() => buildTable(config({ mode, repetitions })));
+        }
+    }
+});
+
+test('free holds record elapsed time and wait for manual completion', () => {
+    const session = running({ mode: 'custom', holdTiming: 'free', recoveryTiming: 'timed', repetitions: 2 });
+    assert.deepEqual(session.table, [{ bh: null, rb: 120 }, { bh: null, rb: 120 }]);
+    assert.equal(session.phaseDurationMs, 0);
+    const recovery = endHold(session, 75300, 'manual');
+    assert.equal(recovery.remainingMs, 120000);
+    assert.deepEqual(recovery.results[0], { rep: 1, plannedSeconds: null, recordedSeconds: 75.3, ending: 'manual' });
+    const next = advancePhase(recovery);
+    assert.equal(next.rep, 1);
+    assert.equal(next.phase, 'BH');
+    assert.equal(next.remainingMs, 0);
+});
+
+test('free recovery waits for manual advance, including final recovery', () => {
+    let session = running({ mode: 'custom', holdTiming: 'timed', recoveryTiming: 'free', repetitions: 1 });
+    session = advancePhase(session);
+    assert.equal(session.phase, 'RB');
+    assert.equal(session.status, 'running');
+    assert.equal(session.phaseDurationMs, 0);
+    const restored = restoreSession({ ...session, remainingMs: 200000, timestamp: 2000 }, 3000);
+    assert.equal(restored.remainingMs, 200000);
+    assert.equal(advancePhase(restored).status, 'finished');
+});
+
+test('free hold interruption logs elapsed time and cannot restore active apnea', () => {
+    const session = running({ mode: 'custom', holdTiming: 'free', recoveryTiming: 'free' });
+    const saved = { ...session, remainingMs: 87600, timestamp: 2000 };
+    const paused = restoreSession(saved, 3000);
+    assert.equal(paused.phase, 'RB');
+    assert.equal(paused.status, 'paused');
+    assert.equal(paused.results[0].recordedSeconds, 87.6);
+    assert.equal(paused.results[0].ending, 'interrupted');
+    assert.equal(restoreSession(paused, 3000).results.length, 1);
+    assert.equal(stopSession(saved, 90000).results[0].recordedSeconds, 90);
+});
+
+test('free series summary is open and custom preferences persist', () => {
+    const settings = config({ mode: 'custom', holdTiming: 'free', recoveryTiming: 'free', voiceCountdown: false, repetitions: 12 });
+    assert.deepEqual(settingsFor('custom', settings), settings);
+    assert.deepEqual(summarizeTable(buildTable(settings), 120), { longestHold: null, shortestRecovery: null, duration: null });
+    const old = config();
+    for (const key of ['repetitions', 'holdTiming', 'recoveryTiming', 'voiceCountdown']) delete old[key];
+    assert.equal(buildTable(old).length, 8);
+    assert.equal(settingsFor('co2', old).voiceCountdown, true);
+    const saved = { ...newSession(old, 'legacy', 1000), timestamp: 2000 };
+    assert.ok(restoreSession(saved, 3000));
+});
