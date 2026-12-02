@@ -9,7 +9,7 @@ import { discardSession, loadData, loadHistory, saveConfig, saveFinishedSession,
 import useDevice from './useDevice.js';
 import useTrainingSession from './useTrainingSession.js';
 import useFloatingTimer from './useFloatingTimer.js';
-import { buttonClass, inputClass, TablePreview, TimeInput, TimerDisplay, TrainingNotice } from './components.jsx';
+import { buttonClass, inputClass, PlaybackLabel, TablePreview, TimeInput, TimerDisplay, TrainingNotice } from './components.jsx';
 
 const effortLabels = { 1: 'Easy', 2: 'Comfortable', 3: 'Challenging', 4: 'Very hard', 5: 'Too hard' };
 
@@ -44,7 +44,7 @@ function Home({ savedConfig, savedSession, history, onMode, onResume }) {
         </header>
         {savedSession && <div className="flex items-center justify-between gap-3 rounded-xl border border-gray-600 bg-gray-900 p-4">
             <div><p className="text-sm font-semibold">Saved session</p><p className="text-xs text-gray-400">{MODES[savedSession.config.mode].label}</p></div>
-            <button className={buttonClass + ' bg-white text-black'} onClick={onResume}>Resume</button>
+            <button className={buttonClass + ' bg-white text-black'} onClick={onResume}><PlaybackLabel action="play">Resume</PlaybackLabel></button>
         </div>}
         {Object.entries(MODES).map(([mode, metadata]) => <button key={mode} aria-label={metadata.label}
             aria-describedby={'mode-description-' + mode} onClick={() => onMode(mode)}
@@ -152,9 +152,13 @@ function TrainingControls({ controller }) {
         </button>}
         <div className="grid grid-cols-2 gap-3">
             <button className={buttonClass + ' bg-green-500 text-black hover:bg-green-400'} onClick={running ? () => controller.pause() : controller.start}>
-                {running ? 'Pause' : session.status === 'ready' ? 'Start' : 'Resume'}
+                <PlaybackLabel action={running ? 'pause' : 'play'}>
+                    {running ? 'Pause' : session.status === 'ready' ? 'Start' : 'Resume'}
+                </PlaybackLabel>
             </button>
-            <button className={buttonClass + ' bg-red-600 text-white hover:bg-red-500'} onClick={controller.stop}>Stop session</button>
+            <button className={buttonClass + ' bg-red-600 text-white hover:bg-red-500'} onClick={controller.stop}>
+                <PlaybackLabel action="stop">Stop session</PlaybackLabel>
+            </button>
         </div>
     </div>;
 }
