@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatTime, isFreePhase, MODES, summarizeTable } from './training.js';
+import { formatRecordedTime, formatTime, holdEndingLabel, isFreePhase, MODES, summarizeTable } from './training.js';
 
 export const buttonClass = 'min-h-12 rounded-xl px-4 py-3 font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 export const inputClass = 'w-full min-h-12 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-white';
@@ -62,7 +62,7 @@ export function TablePreview({ table, mode, prepTime = 0, activeRep, results = [
                         <td className="p-3 font-mono text-cyan-300">{row.bh === null ? 'Free' : formatTime(row.bh)}</td>
                         <td className="p-3 font-mono text-orange-300">{row.rb === null ? 'Free' : formatTime(row.rb)}</td>
                         {results.length > 0 && <td className="p-3 text-xs text-gray-300">{result
-                            ? formatTime(result.recordedSeconds) + ' · ' + (result.ending === 'timer' ? 'timed' : result.ending) : '—'}</td>}
+                            ? formatRecordedTime(result.recordedSeconds) + ' · ' + holdEndingLabel(result.ending) : '—'}</td>}
                     </tr>;
                 })}</tbody>
             </table>

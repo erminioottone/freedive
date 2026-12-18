@@ -126,6 +126,17 @@ export const formatTime = (seconds) => {
     return String(Math.floor(safe / 60)).padStart(2, '0') + ':' + String(safe % 60).padStart(2, '0');
 };
 
+export function formatRecordedTime(seconds) {
+    if (!Number.isFinite(seconds)) return '—';
+    const tenths = Math.max(0, Math.round(seconds * 10));
+    return formatTime(Math.floor(tenths / 10)) + '.' + (tenths % 10);
+}
+
+export const holdEndingLabel = (reason) => ({
+    early: 'Ended early', timer: 'Timer ended', manual: 'Ended manually',
+    interrupted: 'Interrupted', stopped: 'Session stopped',
+})[reason] || 'Ending not recorded';
+
 export function summarizeTable(table, prepTime = 0) {
     return {
         longestHold: table.some((row) => row.bh === null) ? null : Math.max(...table.map((row) => row.bh)),
