@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { discardSession, loadData, loadHistory, saveConfig, saveFinishedSession, saveSession } from '../src/storage.js';
+import { deleteHistoryRecord, discardSession, exportHistory, loadData, loadHistory, loadHistoryPage, loadMatchingHistory, saveConfig, saveFinishedSession, saveSession } from '../src/storage.js';
 
 test('the existing database and timer-only history are preserved', async () => {
     await new Promise((resolve, reject) => {
@@ -69,4 +69,39 @@ test('queued snapshots persist in order and discard removes the active snapshot'
     assert.equal((await loadData('session')).snapshot.remainingMs, 1000);
     await discardSession();
     assert.equal(await loadData('session'), null);
+});
+
+test('history paginates and finds matching tables older than 30 unrelated records', async () => {
+    for (let i = 0; i < 7; i++) {
+        await saveFinishedSession({ id: 'matching-' + i, timestamp: 100 + i, mode: 'co2', tableSignature: 'my-table', results: [] });
+    }
+    for (let i = 0; i < 32; i++) {
+        await saveFinishedSession({ id: 'unrelated-' + i, timestamp: 200 + i, mode: 'o2', tableSignature: 'my-table', results: [] });
+    }
+    await saveFinishedSession({ id: 'same-mode-different-table', timestamp: 300, mode: 'co2', tableSignature: 'different', results: [] });
+    const first = await loadHistoryPage();
+    const older = await loadHistoryPage(1);
+    assert.equal(first.rows.length, 30);
+    assert.equal(first.hasMore, true);
+    assert.equal(older.hasMore, false);
+    assert.ok(older.rows.some((row) => row.id === 'matching-0'));
+    assert.equal(new Set([...first.rows, ...older.rows].map((row) => row.id)).size, first.rows.length + older.rows.length);
+    assert.deepEqual((await loadMatchingHistory('co2', 'my-table')).map((row) => row.id), [
+        'matching-6', 'matching-5', 'matching-4', 'matching-3', 'matching-2',
+    ]);
+});
+
+test('export contains every page, legacy rows and notes; delete removes only the requested log', async () => {
+    await saveSession({ id: 'export-test-active', remainingMs: 200 });
+    await saveFinishedSession({ id: 'delete-me', timestamp: 400, notes: 'Synthetic test note' });
+    const data = await exportHistory();
+    assert.equal(data.formatVersion, 1);
+    assert.ok(data.records.length > 30);
+    assert.ok(data.records.some((row) => row.weekName === 'Week 1'));
+    assert.equal(data.records.find((row) => row.id === 'delete-me').notes, 'Synthetic test note');
+    assert.ok(data.records.every((row) => row.id !== 'export-test-active'));
+    await deleteHistoryRecord('delete-me');
+    assert.equal(await loadData('history', 'delete-me'), null);
+    assert.equal((await loadData('session')).snapshot.id, 'export-test-active');
+    assert.equal((await exportHistory()).records.length, data.records.length - 1);
 });

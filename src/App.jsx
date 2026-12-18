@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import {
-    buildTable, formatTime, historyRecord, isFreePhase, MODES, newSession, PROTOCOL_VERSION,
+    buildTable, formatRecordedTime, formatTime, historyRecord, holdEndingLabel, isFreePhase, MODES, newSession, PROTOCOL_VERSION,
     restoreSession, settingsFor, stopSession, tableSignature, validateSettings,
 } from './training.js';
-import { discardSession, loadData, loadHistory, saveConfig, saveFinishedSession, saveSession } from './storage.js';
+import {
+    deleteHistoryRecord, discardSession, exportHistory, loadData, loadHistoryPage, loadMatchingHistory,
+    saveConfig, saveFinishedSession, saveSession,
+} from './storage.js';
 import useDevice from './useDevice.js';
 import useTrainingSession from './useTrainingSession.js';
 import useFloatingTimer from './useFloatingTimer.js';
@@ -13,11 +16,70 @@ import { buttonClass, inputClass, PlaybackLabel, TablePreview, TimeInput, TimerD
 
 const effortLabels = { 1: 'Easy', 2: 'Comfortable', 3: 'Challenging', 4: 'Very hard', 5: 'Too hard' };
 
-function History({ rows }) {
+function History() {
+    const [page, setPage] = useState(0);
+    const [history, setHistory] = useState(null);
+    const [confirmId, setConfirmId] = useState(null);
+    const [confirmExport, setConfirmExport] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [status, setStatus] = useState('');
+    const rows = history?.rows || [];
+    const goToPage = async (target) => {
+        const next = await loadHistoryPage(target);
+        setPage(target);
+        setHistory(next);
+    };
+    const run = async (action, errorMessage) => {
+        setBusy(true);
+        setError('');
+        setStatus('');
+        try { await action(); } catch { setError(errorMessage); }
+        finally { setBusy(false); }
+    };
+    useEffect(() => {
+        let alive = true;
+        loadHistoryPage().then((next) => {
+            if (alive) setHistory(next);
+        }, () => {
+            if (alive) setError('Could not read the local training history.');
+        });
+        return () => { alive = false; };
+    }, []);
+    const remove = (id) => run(async () => {
+        await deleteHistoryRecord(id);
+        setConfirmId(null);
+        setStatus('Training record deleted from this browser.');
+        setHistory({ ...history, rows: rows.filter((row) => row.id !== id) });
+        await goToPage(rows.length === 1 && page > 0 ? page - 1 : page);
+    }, 'Could not update the local history. If the record is still shown, try again.');
+    const download = () => run(async () => {
+        const data = await exportHistory();
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'apnea-training-history-' + data.exportedAt.slice(0, 10) + '.json';
+        document.body.append(link);
+        try {
+            link.click();
+            setConfirmExport(false);
+            setStatus('History download requested.');
+        } finally {
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+    }, 'Could not export the local training history.');
+    const move = (target) => run(async () => {
+        await goToPage(target);
+        setConfirmId(null);
+    }, 'Could not load that page of training history.');
+    const subtleButton = buttonClass + ' bg-gray-800 text-white';
     return <details className="rounded-xl border border-gray-700 p-4">
-        <summary className="cursor-pointer font-medium text-gray-300">Training history ({rows.length})</summary>
+        <summary className="cursor-pointer font-medium text-gray-300">Training history</summary>
         <p className="mt-3 text-xs text-gray-500">Recorded times come from the timer. Completion is confirmed by you.</p>
-        {rows.length === 0 && <p className="mt-3 text-sm text-gray-400">Your sessions will appear here.</p>}
+        {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
+        {status && <p role="status" className="mt-2 text-sm text-gray-300">{status}</p>}
+        {history && rows.length === 0 && <p className="mt-3 text-sm text-gray-400">Your sessions will appear here.</p>}
         <div className="mt-3 space-y-3">{rows.map((row) => <details key={row.id} className="rounded-lg bg-gray-900 p-3 text-sm">
             <summary className="cursor-pointer">
                 <span className={MODES[row.mode]?.text || 'text-gray-300'}>{MODES[row.mode]?.label || row.mode || 'Training'}</span>
@@ -29,14 +91,35 @@ function History({ rows }) {
             </summary>
             {row.protocolVersion === PROTOCOL_VERSION && <div className="mt-3 space-y-2 text-xs text-gray-400">
                 <p>Difficulty: {effortLabels[row.effort] || 'Not recorded'}</p>
-                {row.results.map((result) => <p key={result.rep}>Rep {result.rep}: {formatTime(result.recordedSeconds)} recorded / {(result.plannedSeconds === null ? 'free hold' : formatTime(result.plannedSeconds))} planned · {result.ending}</p>)}
+                {row.results.map((result) => <p key={result.rep}>Rep {result.rep}: {formatRecordedTime(result.recordedSeconds)} recorded / {(result.plannedSeconds === null ? 'free hold' : formatTime(result.plannedSeconds))} planned · {holdEndingLabel(result.ending)}</p>)}
                 {row.notes && <p className="whitespace-pre-wrap">{row.notes}</p>}
             </div>}
+            {confirmId === row.id ? <div className="mt-3 space-y-2" role="group" aria-label="Confirm deleting this training record">
+                <p>This record and its notes will be deleted from this browser. This cannot be undone.</p>
+                <div className="flex flex-wrap gap-2">
+                    <button className={buttonClass + ' bg-red-800 text-white'} disabled={busy} onClick={() => remove(row.id)}>Delete permanently</button>
+                    <button className={subtleButton} disabled={busy} onClick={() => setConfirmId(null)}>Cancel deletion</button>
+                </div>
+            </div> : <button className={subtleButton + ' mt-3'} disabled={busy} onClick={() => setConfirmId(row.id)}>Delete local record</button>}
         </details>)}</div>
+        {history && (page > 0 || history.hasMore) && <nav aria-label="History pages" className="mt-3 flex flex-wrap items-center gap-2">
+            <button className={subtleButton} disabled={busy || page === 0} onClick={() => move(page - 1)}>Newer records</button>
+            <span>Page {page + 1}</span>
+            <button className={subtleButton} disabled={busy || !history.hasMore} onClick={() => move(page + 1)}>Older records</button>
+        </nav>}
+        {history && <div className="mt-3 space-y-2">
+            {confirmExport ? <>
+                <p className="text-sm text-gray-300">The file includes all history and any private notes. It is not uploaded; keep the file somewhere private.</p>
+                <div className="flex flex-wrap gap-2">
+                    <button className={subtleButton} disabled={busy} onClick={download}>Download JSON</button>
+                    <button className={subtleButton} disabled={busy} onClick={() => setConfirmExport(false)}>Cancel export</button>
+                </div>
+            </> : <button className={subtleButton} disabled={busy} onClick={() => setConfirmExport(true)}>Export training history</button>}
+        </div>}
     </details>;
 }
 
-function Home({ savedConfig, savedSession, history, onMode, onResume }) {
+function Home({ savedConfig, savedSession, onMode, onResume }) {
     return <div className="space-y-5">
         <header className="py-4 text-center">
             <h1 className="text-4xl font-bold">Apnea Trainer</h1>
@@ -56,18 +139,30 @@ function Home({ savedConfig, savedSession, history, onMode, onResume }) {
         </button>)}
         {savedConfig && <p className="text-center text-xs text-gray-500">Your last timings are kept for the same training type.</p>}
         <TrainingNotice />
-        <History rows={history} />
+        <History />
     </div>;
 }
 
-function Setup({ mode, savedConfig, history, onStart, onBack }) {
+function Setup({ mode, savedConfig, onStart, onBack }) {
     const [config, setConfig] = useState(() => settingsFor(mode, savedConfig));
     const [starting, setStarting] = useState(false);
     const device = useDevice();
     const metadata = MODES[mode];
     const errors = useMemo(() => validateSettings(config), [config]);
     const table = useMemo(() => errors.length ? null : buildTable(config), [config, errors]);
-    const repeats = table ? history.filter((row) => row.mode === mode && row.tableSignature === tableSignature(config)).slice(0, 5) : [];
+    const signature = table ? tableSignature(config) : null;
+    const [comparison, setComparison] = useState(null);
+    const repeats = comparison?.signature === signature ? comparison.rows : [];
+    useEffect(() => {
+        if (signature === null) return;
+        let alive = true;
+        loadMatchingHistory(mode, signature).then((rows) => {
+            if (alive) setComparison({ signature, rows });
+        }, () => {
+            if (alive) setComparison({ signature, rows: [] });
+        });
+        return () => { alive = false; };
+    }, [mode, signature]);
     const update = (key, value) => setConfig((previous) => ({ ...previous, [key]: value }));
     const time = (key, label, hint, allowZero = false) => <TimeInput key={key} label={label} hint={hint} value={config[key]}
         allowZero={allowZero} onChange={(value) => update(key, value)} />;
@@ -260,7 +355,6 @@ export default function App() {
     const [modeConfigs, setModeConfigs] = useState({});
     const [savedSession, setSavedSession] = useState(null);
     const [activeSession, setActiveSession] = useState(null);
-    const [history, setHistory] = useState([]);
     const [loading, setLoading] = useState(true);
     const [notice, setNotice] = useState('');
     const [offline, setOffline] = useState(!navigator.onLine);
@@ -268,15 +362,14 @@ export default function App() {
 
     const refresh = async () => {
         try {
-            const [config, stored, rows, preferences] = await Promise.all([
-                loadData('config'), loadData('session'), loadHistory(),
+            const [config, stored, preferences] = await Promise.all([
+                loadData('config'), loadData('session'),
                 Promise.all(Object.keys(MODES).map(async (key) => [key, await loadData('config', 'mode-' + key)])),
             ]);
             const resumed = restoreSession(stored?.snapshot);
             setSavedConfig(config);
             setModeConfigs(Object.fromEntries(preferences));
             setSavedSession(resumed);
-            setHistory(rows);
             if (stored && !resumed) {
                 await discardSession();
                 setNotice('Your earlier history is kept. The previous timer cannot resume; review your timings before starting a new table.');
@@ -328,8 +421,8 @@ export default function App() {
             </div>}
             {loading ? <p className="py-12 text-center text-gray-400">Loading…</p> : screen === 'training' && activeSession
                 ? <Training key={activeSession.id} initialSession={activeSession} onExit={exit} onRepeat={repeat} />
-                : screen === 'setup' ? <Setup key={mode} mode={mode} savedConfig={modeConfigs[mode] || savedConfig} history={history} onStart={begin} onBack={() => setScreen('home')} />
-                : <Home savedConfig={savedConfig} savedSession={savedSession} history={history} onMode={select} onResume={() => {
+                : screen === 'setup' ? <Setup key={mode} mode={mode} savedConfig={modeConfigs[mode] || savedConfig} onStart={begin} onBack={() => setScreen('home')} />
+                : <Home savedConfig={savedConfig} savedSession={savedSession} onMode={select} onResume={() => {
                     setActiveSession(savedSession); setScreen('training');
                 }} />}
         </div>

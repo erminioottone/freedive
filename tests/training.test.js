@@ -184,3 +184,12 @@ test('free series summary is open and custom preferences persist', () => {
     const saved = { ...newSession(old, 'legacy', 1000), timestamp: 2000 };
     assert.ok(restoreSession(saved, 3000));
 });
+
+test('recorded durations preserve tenths separately from planned time', async () => {
+    const { formatRecordedTime, holdEndingLabel } = await import('../src/training.js');
+    assert.equal(formatRecordedTime(59.5), '00:59.5');
+    assert.equal(formatRecordedTime(60), '01:00.0');
+    assert.equal(formatRecordedTime(0.1), '00:00.1');
+    assert.equal(formatRecordedTime(undefined), '—');
+    assert.equal(holdEndingLabel('early'), 'Ended early');
+});

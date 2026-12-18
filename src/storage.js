@@ -84,7 +84,7 @@ export const saveFinishedSession = (record) => write(['history', 'session'], (tx
     };
 });
 
-export async function loadHistory(limit = 30) {
+async function readHistory({ limit, offset = 0, matches = () => true }) {
     await writeQueue.catch(() => {});
     const db = await openDB();
     return new Promise((resolve, reject) => {
@@ -95,8 +95,43 @@ export async function loadHistory(limit = 30) {
         req.onsuccess = () => {
             const cursor = req.result;
             if (!cursor || rows.length >= limit) return resolve(rows);
-            rows.push(cursor.value);
+            if (offset > 0) {
+                cursor.advance(offset);
+                offset = 0;
+                return;
+            }
+            if (matches(cursor.value)) rows.push(cursor.value);
             cursor.continue();
         };
+    });
+}
+
+const PAGE_SIZE = 30;
+
+export const loadHistory = (limit = PAGE_SIZE) => readHistory({ limit });
+
+export async function loadHistoryPage(page = 0) {
+    const rows = await readHistory({ limit: PAGE_SIZE + 1, offset: page * PAGE_SIZE });
+    return { rows: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE };
+}
+
+export const loadMatchingHistory = (mode, signature) => readHistory({
+    limit: 5,
+    matches: (row) => row.mode === mode && row.tableSignature === signature && Array.isArray(row.results),
+});
+
+export const deleteHistoryRecord = (id) => write(['history'], (tx) => tx.objectStore('history').delete(id));
+
+export async function exportHistory() {
+    await writeQueue.catch(() => {});
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const req = db.transaction('history', 'readonly').objectStore('history').getAll();
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => resolve({
+            formatVersion: 1,
+            exportedAt: new Date().toISOString(),
+            records: req.result,
+        });
     });
 }
